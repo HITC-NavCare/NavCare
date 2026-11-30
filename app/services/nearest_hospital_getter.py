@@ -5,6 +5,12 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from app import cost_meter
+
+""" Driving time (with live traffic) and distance from the user to each destination,
+    in one Google Routes request. Its billed elements are added to the request's cost meter.
+"""
+
 HOSPITALS_CSV_PATH = Path(__file__).resolve().parents[2] / "data" / "hospitals.csv"
 ROUTE_MATRIX_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
 API_KEY_ENV_VAR = "GOOGLE_MAPS_API_KEY"
@@ -60,6 +66,8 @@ def get_drive_times(user_lat, user_lon, destinations):
             ROUTE_MATRIX_URL, json=body, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS
         )
         response.raise_for_status()
+        # 1 origin × len(destinations) = billed elements (Pro rate with TRAFFIC_AWARE).
+        cost_meter.add_route_elements(len(destinations))
         elements = response.json()
         if not isinstance(elements, list):
             raise ValueError("unexpected response format")

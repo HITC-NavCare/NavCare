@@ -682,3 +682,12 @@ def test_make_client_uses_vertex_ai_with_project_and_location(monkeypatch):
     assert created["project"] == "navcare-test"
     assert created["location"] == "global"
     assert created["http_options"].timeout == agent.REQUEST_TIMEOUT_MS
+
+
+def test_gemini_calls_carry_billing_labels():
+    client = FakeClient(...)  # whatever the existing tests use for a successful run
+    agent.run_agent(45.5, -73.6, client=client)
+
+    config = client.calls[0]["config"]  # however the fake records what it was called with
+    assert config.labels == {"app": "navcare", "engine": "v2"}
+

@@ -91,6 +91,8 @@ def test_200_v1_writes_one_document(client, fake_firestore, use_engine, v1_ok):
     assert doc["hospital_ids"] == [h["hospital"]["id"] for h in body["recommendations"]]
     assert doc["call_911"] is None  # v1 did not read the message
     assert doc["latency_ms"] is not None
+    assert doc["route_elements"] == 0  # build_recommendations is faked, so no Routes call
+    assert doc["routes_cost_usd"] == 0
 
 
 def test_200_v2_stores_usage_and_cost(client, fake_firestore, use_engine, priced_now,
@@ -109,6 +111,7 @@ def test_200_v2_stores_usage_and_cost(client, fake_firestore, use_engine, priced
     assert doc["model_cost_usd"] == pytest.approx(EXPECTED_COST_USD)
     assert "model_cost_unknown" not in doc
     assert doc["call_911"] is False
+    assert doc["estimated_cost_usd"] == pytest.approx(EXPECTED_COST_USD)  # model $0.015 + Routes $0
 
 
 def test_503_writes_document_without_hospitals(client, fake_firestore, use_engine, monkeypatch):
@@ -183,3 +186,23 @@ def test_200_v1_fallback_writes_document(client, fake_firestore, use_engine, v1_
     assert doc["engine"] == "v1_fallback"
     assert doc["model_usage"] == FAKE_USAGE
     assert doc["hospital_ids"] == [h["hospital"]["id"] for h in r.json()["recommendations"]]
+
+
+def test_routes_elements_reach_request_log_with_their_cost(client, fake_firestore, use_engine,
+                                                           priced_now, monkeypatch):
+    use_engine("v1")
+
+    def v1_with_one_route_matrix(*args, **kwargs):
+        cost_meter.add_route_elements(15)  # what get_drive_times does after a Routes call
+        return dict(FAKE_V1)
+
+    monkeypatch.setattr(orchestrator, "build_recommendations", v1_with_one_route_matrix)
+
+    r = client.get("/v1/recommendations", params=PARAMS)
+
+    assert r.status_code == 200
+    (doc,) = fake_firestore.docs.values()
+    assert doc["route_elements"] == 15
+    assert doc["routes_cost_usd"] == pytest.approx(0.15)  # 15 × $10 / 1000
+    assert "routes_cost_unknown" not in doc
+    assert doc["estimated_cost_usd"] == pytest.approx(0.15)  # v1: Routes only, no model cost
