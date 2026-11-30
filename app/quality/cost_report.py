@@ -9,13 +9,10 @@ Routes and other spend are criterion 7 (billing report).
 """
 
 import argparse
-from collections import Counter
-from collections import defaultdict
 import sys
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-
-
 
 from app import cost_estimates
 
@@ -114,7 +111,8 @@ def main(argv=None, client=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.add_argument("--since", type=parse_time, help="start of the step (ISO time)")
     parser.add_argument("--until", type=parse_time, help="end of the step (ISO time, default now)")
-    parser.add_argument("--hours", type=float, default=1, help="without --since: look back this many hours")
+    parser.add_argument("--hours", type=float, default=1, help="without --since:" \
+    " look back this many hours")
     args = parser.parse_args(argv)
 
     until = args.until or datetime.now(timezone.utc)

@@ -52,6 +52,7 @@ def log_recommendation(request, status, engine, level=logging.INFO, message="rec
     error rate (status), p95 latency (latency_ms) and cost (model_usage), for each engine.
     """
     started = getattr(request.state, "started", None)
+    cost_fields = {**model_cost_fields(engine, model_usage), **routes_cost_fields(request)}
 
     fields = {
         "event": "recommendation",
@@ -62,13 +63,12 @@ def log_recommendation(request, status, engine, level=logging.INFO, message="rec
         "api_key_name": getattr(request.state, "api_key_name", None),  # who called, never the key
         "latency_ms": None if started is None else round((time.monotonic() - started) * 1000),
         "model_usage": model_usage,
-        **model_cost_fields(engine, model_usage),
-        **routes_cost_fields(request),
+        **cost_fields,
+        **total_cost_fields(cost_fields),
     }
 
     logger.log(level, message, exc_info=exc_info, extra={"fields": fields})
-    return fields
-
+    return fields  # also stored in request_log by the caller
 
 
 def model_cost_fields(engine, model_usage, now=None):
@@ -98,6 +98,17 @@ def routes_cost_fields(request, now=None):
     if estimate["estimated_usd"] is None:
         return {**fields, "routes_cost_unknown": estimate["unknown_reason"]}
     return {**fields, "routes_cost_usd": estimate["estimated_usd"]}
+
+
+def total_cost_fields(cost_fields):
+    """Estimated model + Routes cost of the request. Unknown if either part is unknown."""
+    if "model_cost_unknown" in cost_fields or "routes_cost_unknown" in cost_fields:
+        return {}
+    if "routes_cost_usd" not in cost_fields:
+        return {}  # no meter (outside /v1/recommendations)
+    return {"estimated_cost_usd": cost_fields.get("model_cost_usd", 0.0)
+            + cost_fields["routes_cost_usd"]}
+
 
 app = FastAPI(
     title="NAVCare API",

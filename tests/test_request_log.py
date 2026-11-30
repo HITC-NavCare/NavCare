@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import app.api.main as api_main
 import orchestrator
+from app import cost_meter
 from app.agent_v2 import ai_agent_recommender as agent
 from app.agent_v2.ai_agent_recommender import LOCATION_ENV_VAR
 from app.api import facade

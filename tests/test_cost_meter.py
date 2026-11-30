@@ -1,9 +1,10 @@
-from app import cost_meter
-from app.services import nearest_hospital_getter
-from app import cost_estimates
 from datetime import date
 
 import pytest
+
+from app import cost_estimates, cost_meter
+from app.services import nearest_hospital_getter
+
 
 @pytest.fixture(autouse=True)
 def no_meter():
