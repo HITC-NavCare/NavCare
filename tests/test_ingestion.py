@@ -1,11 +1,15 @@
+from pathlib import Path
+
 import pytest
 from google.api_core.exceptions import AlreadyExists
 
 from app.integrations import ingestion
 from app.services import hospital_status_getter
 
-# Same shape as the MSSS file: a stray tab/space after a header name, the typographic
-# apostrophe in the extraction-time column, and a regional total row without a permit number.
+SAMPLE_CSV = Path(__file__).parent / "data" / "er_sample.csv"
+
+# Same shape as the MSSS file: a stray tab/space after a header name and a regional
+# total row without a permit number.
 HEADER = (
     "RSS,Region,Nom_installation,No_permis_installation\t ,Nombre_de_civieres_occupees,"
     "Heure_de_l'extraction_(image),Mise_a_jour\n"
@@ -22,6 +26,37 @@ PQ_DATA = {
     "stale": False,
     "by_id": {"51218097": {"occupancy_rate": 0.73}, 51248219: {"occupancy_rate": 1.42}},
 }
+
+def test_sample_csv_file_parses_like_the_real_file():
+    snapshots = ingestion.parse_snapshots(SAMPLE_CSV.read_text(encoding="utf-8"))
+
+    # Two publications; the regional and whole-Québec totals and the blank line are skipped.
+    assert sorted(snapshots) == ["2026-11-25T21:45", "2026-11-25T22:45"]
+    first = snapshots["2026-11-25T21:45"]
+    assert set(first) == {"51218352", "51218980", "51219418", "51236313"}
+    assert set(snapshots["2026-11-25T22:45"]) == {"51218352"}
+
+    # Ordinary values: whole numbers, decimals, hours:minutes kept as text.
+    assert first["51218352"]["Nombre_de_civieres_occupees"] == 9
+    assert first["51218352"]["DMS_sur_civiere"] == 9.83
+    assert first["51218352"]["DMS_sur_civiere_horaire"] == "9:49"
+
+    # Missing values become None, with either apostrophe, and empty cells too.
+    assert first["51219418"]["DMS_sur_civiere"] is None
+    notre_dame = first["51236313"]  # permit number " 51236313 " trimmed
+    assert notre_dame["DMS_ambulatoire"] is None  # curly apostrophe
+    assert notre_dame["Nombre_total_de_patients_en_attente_de_PEC"] is None  # empty cell
+    assert notre_dame["DMS_ambulatoire_horaire"] is None  # empty cell
+
+    # Trimmed numbers, decimal comma, and a quoted comma that doesn't split the column.
+    assert notre_dame["Nombre_de_civieres_fonctionnelles"] == 40
+    assert notre_dame["DMS_sur_civiere"] == 5.62
+    assert notre_dame["Nom_etablissement"] == (
+        "CIUSSS DU CENTRE-SUD-DE-L'ÎLE-DE-MONTRÉAL, SITE NOTRE-DAME"
+    )
+
+    # The later publication keeps its own values.
+    assert snapshots["2026-11-25T22:45"]["51218352"]["Nombre_de_civieres_occupees"] == 8
 
 
 class FakeUrlResponse:

@@ -1,12 +1,15 @@
 """request_log: one Firestore document per /v1/recommendations request (offline, fake client)."""
 
 import logging
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
+import app.api.main as api_main
 import orchestrator
 from app.agent_v2 import ai_agent_recommender as agent
+from app.agent_v2.ai_agent_recommender import LOCATION_ENV_VAR
 from app.api import facade
 from app.api.main import app
 
@@ -22,8 +25,30 @@ FAKE_V1 = {
     "unranked_nearby": [],
     "disclaimer": orchestrator.DISCLAIMER,
 }
-FAKE_USAGE = {"input_tokens": 1000, "output_tokens": 200}  # use your real shape
+FAKE_USAGE = {
+    "model": "gemini-3.8-flash",
+    "model_calls": 2,
+    "calls_without_usage": 0,
+    "failed_calls": 0,
+    "prompt_tokens": 10_000,
+    "output_tokens": 2_000,
+}
 
+EXPECTED_COST_USD = 0.015
+
+FIXED_NOW = datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)  # in the introductory price period
+
+class FixedDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return FIXED_NOW.astimezone(tz) if tz else FIXED_NOW.replace(tzinfo=None)
+
+
+@pytest.fixture
+def priced_now(monkeypatch):
+    """Price model usage as of FIXED_NOW in the global location, whatever today's date is."""
+    monkeypatch.setattr(api_main, "datetime", FixedDatetime)
+    monkeypatch.setenv(LOCATION_ENV_VAR, "global")
 
 @pytest.fixture
 def client():
@@ -68,17 +93,21 @@ def test_200_v1_writes_one_document(client, fake_firestore, use_engine, v1_ok):
     assert doc["latency_ms"] is not None
 
 
-def test_200_v2_stores_usage_and_cost(client, fake_firestore, use_engine, monkeypatch):
+def test_200_v2_stores_usage_and_cost(client, fake_firestore, use_engine, priced_now,
+                                      monkeypatch):
     use_engine("v2")
     monkeypatch.setattr(agent, "run_agent", lambda *a, **k: {
         **FAKE_V1, "call_911": False, "note": None, "model_usage": FAKE_USAGE,
     })
+
     r = client.get("/v1/recommendations", params=PARAMS)
+
     assert r.status_code == 200
     (doc,) = fake_firestore.docs.values()
     assert doc["engine"] == "v2"
     assert doc["model_usage"] == FAKE_USAGE
-    assert "model_cost_usd" in doc or "model_cost_unknown" in doc
+    assert doc["model_cost_usd"] == pytest.approx(EXPECTED_COST_USD)
+    assert "model_cost_unknown" not in doc
     assert doc["call_911"] is False
 
 
@@ -140,3 +169,17 @@ def test_bad_record_does_not_fail_request(client, fake_firestore, use_engine, mo
     r = client.get("/v1/recommendations", params=PARAMS)
     assert r.status_code == 200
     assert fake_firestore.docs == {}
+
+def test_200_v1_fallback_writes_document(client, fake_firestore, use_engine, v1_ok, monkeypatch):
+    use_engine("v2")
+    agent_error = agent.AgentError("model gave an invalid answer")
+    agent_error.model_usage = FAKE_USAGE
+    monkeypatch.setattr(agent, "run_agent", _raise(agent_error))
+
+    r = client.get("/v1/recommendations", params=PARAMS)
+
+    assert r.status_code == 200
+    (doc,) = fake_firestore.docs.values()
+    assert doc["engine"] == "v1_fallback"
+    assert doc["model_usage"] == FAKE_USAGE
+    assert doc["hospital_ids"] == [h["hospital"]["id"] for h in r.json()["recommendations"]]

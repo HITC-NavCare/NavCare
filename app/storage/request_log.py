@@ -79,11 +79,3 @@ def save(fields: dict, inputs: dict, result: dict | None = None) -> None:
         logger.warning("request_log write failed for %s: %s",
                        record.get("request_id") or fields.get("request_id"), error)
 
-def outputs_from_response(response: dict) -> dict:
-    """Fields of a 200 response that go into the request_log document."""
-    return {
-        "hospital_ids": [r["id"] for r in response.get("recommendations", [])],
-        "call_911": response.get("call_911"),
-        "fallback_reason": response.get("fallback_reason"),
-        "data_updated_at": response.get("data_updated_at"),
-    }

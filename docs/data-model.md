@@ -15,6 +15,7 @@ Document id: `request_id` (same as the `X-Request-ID` response header).
 | `status` | int | 200, 503 or 500 |
 | `engine` | string | `v1`, `v2` or `v1_fallback` |
 | `chosen_by` | string | `split` or `header` |
+| `api_key_name` | string or null | Name of the API key that made the request (from `auth.py`); never the key itself 
 | `latency_ms` | int | Measured before the write |
 | `model_usage` | map or null | Gemini token usage; null for v1 |
 | `model_cost_usd` | double | v2 and v1_fallback, when the estimate is known |

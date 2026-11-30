@@ -14,11 +14,11 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, Path, Query, Request, Security
+from fastapi import Depends, FastAPI, Header, Path, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
-from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
 import orchestrator
 from app import cost_estimates
@@ -54,7 +54,7 @@ def log_recommendation(request, status, engine, level=logging.INFO, message="rec
     started = getattr(request.state, "started", None)
 
     fields = {
-       "event": "recommendation",
+        "event": "recommendation",
         "request_id": request.state.request_id,
         "status": status,
         "engine": engine,  # v1, v2 or v1_fallback
@@ -116,7 +116,7 @@ def require_api_key(request: Request, api_key: str | None = Security(api_key_hea
 
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
-    # One id per request: returned to the client and, later, stored in request_log.
+    # One id per request: returned to the client and stored in request_log.
     request.state.request_id = str(uuid4())
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
@@ -155,11 +155,9 @@ async def internal_error(request: Request, error: Exception):
     else:  # counted in that engine's error rate
         fields = log_recommendation(request, 500, engine, logging.ERROR,
                                     f"request_id={request_id} unexpected error", exc_info=error)
-        response = error_response(500, "internal_error", INTERNAL_ERROR_MESSAGE, request_id)
-        response.background = BackgroundTask(
+        await run_in_threadpool(
             request_log.save, fields, getattr(request.state, "log_inputs", {})
         )
-        return response
     return error_response(500, "internal_error", INTERNAL_ERROR_MESSAGE, request_id)
 
 
@@ -171,7 +169,6 @@ def get_health():
 @app.get("/v1/recommendations", dependencies=[Depends(require_api_key)])
 def get_recommendations(
     request: Request,
-    background_tasks: BackgroundTasks,
     lat: float = Query(ge=44.9, le=62.6, description="Latitude, within Quebec"),
     lon: float = Query(ge=-79.8, le=-57.1, description="Longitude, within Quebec"),
     limit: int = Query(default=recommender.DEFAULT_LIMIT, ge=1, le=10),
@@ -215,7 +212,7 @@ def get_recommendations(
         fields = log_recommendation(request, 503, engine, logging.WARNING,
             f"request_id={request_id} data unavailable: {error}",
               model_usage=getattr(error, "model_usage", None))
-        background_tasks.add_task(request_log.save, fields, request.state.log_inputs)
+        request_log.save(fields, request.state.log_inputs)
         return error_response(503, "data_unavailable", DATA_UNAVAILABLE_MESSAGE, request_id)
 
     result = dict(result)
@@ -228,7 +225,7 @@ def get_recommendations(
     else:
         fields = log_recommendation(request, 200, result["engine"],
                            model_usage=result.get("model_usage"))
-        background_tasks.add_task(request_log.save, fields, request.state.log_inputs, result)
+    request_log.save(fields, request.state.log_inputs, result)
     return {
         "request_id": request_id,
         "requested_at": datetime.now(MONTREAL).isoformat(),
