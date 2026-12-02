@@ -1,4 +1,7 @@
-"""load_hospitals: data/hospitals.csv -> one Firestore document per hospital (offline, fake client)."""
+"""load_hospitals: data/hospitals.csv -> one Firestore document per hospital.
+
+ Offline: uses a fake Firestore client.
+ """
 
 from app.integrations import load_hospitals
 
