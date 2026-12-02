@@ -6,7 +6,7 @@ COEN424/6313 Fall 2026 group project. The recommender will have two versions beh
 
 ## Status
 
-The REST API (FastAPI) has GET /v1/health, GET /v1/recommendations?lat=..&lon=..., GET /v1/hospitals and GET /v1/hospitals/{id}. Both recommenders answer behind it: v1 (rules) and the v2 AI agent (see [v2 AI agent](#v2-ai-agent)), with a facade that splits traffic between them for the canary. It runs locally, in Docker and on Cloud Run: https://navcare-api-dev-471599020734.northamerica-northeast1.run.app (Swagger UI at [`/docs`](https://navcare-api-dev-471599020734.northamerica-northeast1.run.app/docs)). Anyone can reach it, but every path except `/v1/health` needs an API key (see [API keys and rate limit](#api-keys-and-rate-limit)). See [Deploy to Cloud Run](#deploy-to-cloud-run).
+The REST API (FastAPI) has GET /v1/health, GET /v1/recommendations?lat=..&lon=..., GET /v1/hospitals and GET /v1/hospitals/{id}. Both recommenders answer behind it: v1 (rules) and the v2 AI agent (see [v2 AI agent](#v2-ai-agent)), with a facade that splits traffic between them for the canary. It runs locally, in Docker and on Cloud Run: https://navcare-api-dev-471599020734.northamerica-northeast1.run.app (Swagger UI at [`/docs`](https://navcare-api-dev-471599020734.northamerica-northeast1.run.app/docs)).The published spec is on SwaggerHub: https://app.swaggerhub.com/apis/navcare/navcare-api/0.1.0 (the same file as `docs/openapi.yaml`; republish it there when the spec changes). Anyone can reach it, but every path except `/v1/health` needs an API key (see [API keys and rate limit](#api-keys-and-rate-limit)). See [Deploy to Cloud Run](#deploy-to-cloud-run).
 
 ## Folders
 

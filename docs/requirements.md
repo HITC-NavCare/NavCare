@@ -9,7 +9,7 @@ This page only lists what must be true at the end; tasks will be tracked as GitH
 - [ ] Runs on a cloud platform and uses a platform-specific feature (Google Cloud: Cloud Run, Firestore, Vertex AI).
 - [ ] Data model designed and documented.
 - [ ] NoSQL data store used for application data (Firestore).
-- [ ] REST API defined with an OpenAPI spec on SwaggerHub.
+- [x] REST API defined with an OpenAPI spec on SwaggerHub: https://app.swaggerhub.com/apis/navcare/navcare-api/0.1.0 (#22).
 - [ ] v1 (rule-based microservice) and v2 (AI agent) of the recommender, exposing the **same API**.
 - [ ] v2 uses a model to decide how to handle a request (for example, choosing and calling tools). Passing v1's output through a model to reword it does not count.
 - [ ] Strangler-pattern facade in front of v1/v2 that decides which version serves each request.
