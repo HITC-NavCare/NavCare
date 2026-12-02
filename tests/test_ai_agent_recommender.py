@@ -547,8 +547,9 @@ def api_error(code):
     return errors.APIError(code, {"error": {"code": code, "message": "failed", "status": "X"}})
 
 
-def test_temporary_gemini_error_is_retried_once(services):
-    client = FakeClient(api_error(503), turn(FIND), turn(submit(("A", "Closest."))))
+@pytest.mark.parametrize("code", [503, 504])
+def test_temporary_gemini_error_is_retried_once(services, code):
+    client = FakeClient(api_error(code), turn(FIND), turn(submit(("A", "Closest."))))
 
     result = agent.run_agent(45.5, -73.6, client=client)
 
@@ -562,10 +563,10 @@ def test_temporary_gemini_error_is_retried_once(services):
     ("replies", "requests_made"),
     [
         ([api_error(503), api_error(503)], 2),  # only one retry
-        ([api_error(504)], 1),  # a deadline retry would just wait again
+        ([api_error(504), api_error(504)], 2),  # a stuck call is retried once, not more
         ([api_error(403)], 1),
     ],
-    ids=["retry_fails_too", "deadline", "permission"],
+    ids=["retry_fails_too", "deadline_twice", "permission"],
 )
 def test_gemini_errors_that_end_the_run(services, replies, requests_made):
     client = FakeClient(*replies, turn(FIND))
