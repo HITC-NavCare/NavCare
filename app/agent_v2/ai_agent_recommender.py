@@ -28,11 +28,14 @@ LOCATION_ENV_VAR = "GEMINI_LOCATION"
 MODEL_ENV_VAR = "GEMINI_MODEL"
 DEFAULT_LOCATION = "global"
 DEFAULT_MODEL = "gemini-3.8-flash"
-# Per Gemini call. The SDK also sends this to Google as the server's deadline.
-REQUEST_TIMEOUT_MS = 30_000
-# Retry once on quick, temporary errors. Not on 504 (deadline): a retry would wait again.
+# Per Gemini call. The SDK also sends this to Google as the server's deadline. A normal call
+# takes a few seconds; the ones that run this long are stuck, and a fresh try usually answers.
+REQUEST_TIMEOUT_MS = 20_000
+# Retry once on temporary errors, including 504 (the deadline above passed): in the canary
+# comparison on 2026-12-02, about half the v2 requests fell back after one call hung for 30 s.
+# Two 20 s tries still fit in MAX_TOTAL_SECONDS, and every try counts towards MAX_MODEL_CALLS.
 RETRY_ATTEMPTS = 2  # including the first try
-RETRY_STATUS_CODES = [429, 500, 503]
+RETRY_STATUS_CODES = [429, 500, 503, 504]
 # Choosing a few hospitals needs little reasoning; more thinking makes each call slower.
 THINKING_LEVEL = "LOW"
 

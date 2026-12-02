@@ -304,8 +304,8 @@ sounds life-threatening, and answers in French or English.
   `engine: "v1_fallback"`. `python main.py v2` also prints a `fallback_reason`; the API logs it instead.
 - **Not deterministic:** the same request can give a different order or wording each time.
 - **Limits per request:** 8 model calls, 2 hospital searches (each search is one Google Routes request),
-  30 seconds per model call and 60 seconds in total (each call only gets the time that is left).
-  Temporary Gemini errors (429, 500, 503) are retried once.
+  20 seconds per model call and 60 seconds in total (each call only gets the time that is left).
+  Temporary Gemini errors (429, 500, 503, and 504 when a call passes its 20 s deadline) are retried once.
 - **No hospitals, no answer:** if the first hospital search fails, v2 stops and falls back, instead of
   returning an empty list as if nothing were nearby.
 - **Fallback note:** when v2 falls back after the person wrote a message, `note` says the message was not read
