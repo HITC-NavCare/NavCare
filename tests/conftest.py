@@ -22,3 +22,12 @@ def api_keys_off_by_default(monkeypatch):
     monkeypatch.delenv(auth.KEYS_ENV_VAR, raising=False)
     monkeypatch.delenv(auth.LIMIT_ENV_VAR, raising=False)
     auth.limiter.reset()
+
+
+
+@pytest.fixture(autouse=True)
+def empty_drive_time_cache():
+    # Each test fakes its own drive times; a cached one from another test would hide them.
+    from app.services import nearest_hospital_getter
+
+    nearest_hospital_getter.drive_time_cache.clear()

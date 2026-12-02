@@ -61,7 +61,7 @@ For local API keys, copy `.env.example` to `.env`. Never commit `.env` or key fi
 
 `python main.py` needs a Google Maps key for driving times: in the team's Google Cloud project, enable the
 **Routes API**, create an API key restricted to it, and put it in `.env` as `GOOGLE_MAPS_API_KEY`. Driving times
-use live traffic, billed per user-to-hospital pair (up to 15 per recommendation; 5,000 free per month). Set a daily
+use live traffic, billed per user-to-hospital pair (up to 15 per recommendation; 5,000 free per month). Each drive time is cached for 10 minutes (see the load test section). Set a daily
 quota cap on the Routes API in the Cloud console so usage can never go past the free amount.
 
 ## Run the API
@@ -188,7 +188,7 @@ origin-hospital pair and each v2 request makes up to 8 Gemini calls. So `--max-r
 run can use, with no drive-time cache: 15 per v1 request, up to 45 per v2 request (2 searches of 15, plus 15 if it
 falls back to v1), and for `split` as if every request went to v2. For the canary step above that is 5,400
 elements, up to $54 once the 5,000 free ones of the month are used, which is why [docs/canary.md](docs/canary.md)
-requires the drive-time cache first. A run of more than 20 requests in all or one against a server that is not
+requires the drive-time cache first. The cache is in place (`DRIVE_TIME_CACHE_SECONDS`, default 600, `0` turns it off): a drive time is reused for 10 minutes for any origin in the same ~1 km cell and the same hospital, so the load test's 5 places cost at most about 5 × 15 elements per 10 minutes per instance, roughly 75 to 150 billed elements for a 10-minute step instead of up to 5,400. The plan still prints the no-cache maximum. A run of more than 20 requests in all or one against a server that is not
 local needs `--yes`, and `--dry-run` prints the plan without sending anything. Options are checked before
 anything is sent (`--radius-km` 1–200, `--min-percent` 0–100). The default client timeout (130 s) is longer than
 Cloud Run's (120 s), so a request the service gives up on shows as its 504, not as a client timeout.

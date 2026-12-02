@@ -242,3 +242,102 @@ def test_ids_keep_leading_zeros_and_missing_routes_are_none(tmp_path, monkeypatc
     assert results[0]["travel_time_min"] == 3
     assert results[1]["travel_time_min"] is None
     assert results[1]["road_distance_km"] is None
+
+
+# --- drive-time cache (#44) -----------------------------------------------------------
+
+def billed(calls):
+    """Elements sent to Google over all calls (what Routes bills)."""
+    return sum(len(destinations) for destinations in calls)
+
+
+def test_same_place_again_uses_the_cache(fake_routes):
+    first = nearest.get_candidate_hospitals(*MONTREAL)
+    second = nearest.get_candidate_hospitals(*MONTREAL)
+
+    assert second == first
+    assert len(fake_routes) == 1  # the second request sent nothing to Google
+
+
+def test_nearby_origin_in_the_same_cell_is_a_hit(fake_routes):
+    nearest.get_candidate_hospitals(45.5017, -73.5673)
+    nearest.get_candidate_hospitals(45.5041, -73.5651)  # ~300 m away, rounds to 45.50/-73.57
+
+    assert len(fake_routes) == 1
+
+
+def test_another_cell_is_a_miss(fake_routes):
+    nearest.get_candidate_hospitals(45.5017, -73.5673)
+    nearest.get_candidate_hospitals(45.5517, -73.5673)  # ~5 km north
+
+    assert len(fake_routes) == 2
+
+
+def test_only_hospitals_not_cached_are_sent(fake_routes):
+    small = nearest.get_candidate_hospitals(*MONTREAL, max_candidates=5)
+    full = nearest.get_candidate_hospitals(*MONTREAL)
+
+    assert len(fake_routes) == 2
+    assert billed(fake_routes) == len(full)  # 5 + the 10 new ones, not 5 + 15
+    assert full[:5] == small
+
+
+def test_entries_expire(fake_routes, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(nearest, "drive_time_cache", nearest.DriveTimeCache(clock=lambda: now[0]))
+    nearest.get_candidate_hospitals(*MONTREAL)
+    now[0] += nearest.DEFAULT_CACHE_SECONDS - 1
+    nearest.get_candidate_hospitals(*MONTREAL)
+    assert len(fake_routes) == 1
+    now[0] += 1  # 10 minutes after they were stored
+    nearest.get_candidate_hospitals(*MONTREAL)
+    assert len(fake_routes) == 2
+
+
+def test_errors_are_not_cached(fake_routes, monkeypatch):
+    def down(user_lat, user_lon, destinations):
+        raise RuntimeError("Google Routes request failed")
+
+    working = nearest.get_drive_times
+    monkeypatch.setattr(nearest, "get_drive_times", down)
+    with pytest.raises(RuntimeError):
+        nearest.get_candidate_hospitals(*MONTREAL)
+    monkeypatch.setattr(nearest, "get_drive_times", working)
+    nearest.get_candidate_hospitals(*MONTREAL)
+    assert len(fake_routes) == 1  # asked Google again after the failure
+
+
+def test_no_route_is_not_cached(tmp_path, monkeypatch):
+    csv_path = tmp_path / "hospitals.csv"
+    csv_path.write_text(
+        "id,name,address,lat,lon,region,pediatric\n"
+        "01234567,NEAR,1 Near St,45.50,-73.57,Montréal,\n"
+        "51234567,FAR,1 Far St,45.60,-73.57,Montréal,\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(nearest, "HOSPITALS_CSV_PATH", csv_path)
+    calls = []
+
+    def drive_times(lat, lon, destinations):
+        calls.append(destinations)
+        return [{"duration_min": 3, "distance_km": 1} if d[0] == 45.50 else None
+                for d in destinations]
+
+    monkeypatch.setattr(nearest, "get_drive_times", drive_times)
+    nearest.get_candidate_hospitals(45.5, -73.57)
+    nearest.get_candidate_hospitals(45.5, -73.57)
+    assert calls[1] == [(45.60, -73.57)]  # only the one without a route is asked again
+
+
+def test_cache_can_be_turned_off(fake_routes, monkeypatch):
+    monkeypatch.setenv(nearest.CACHE_SECONDS_ENV_VAR, "0")
+    nearest.get_candidate_hospitals(*MONTREAL)
+    nearest.get_candidate_hospitals(*MONTREAL)
+    assert len(fake_routes) == 2
+
+
+def test_cache_counts_hits_and_misses(fake_routes):
+    first = nearest.get_candidate_hospitals(*MONTREAL)
+    nearest.get_candidate_hospitals(*MONTREAL)
+    assert nearest.drive_time_cache.misses == len(first)
+    assert nearest.drive_time_cache.hits == len(first)

@@ -1,5 +1,7 @@
 import math
 import os
+import threading
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -19,6 +21,17 @@ DEFAULT_RADIUS_KM = 50
 # Enough candidates that a quieter ER a bit farther away is still considered,
 # while keeping it to one routing request (and its cost to 15 billed elements).
 MAX_CANDIDATES = 15
+
+# Drive-time cache (#44, required by docs/canary.md): Routes is billed per element, and a canary
+# step sends the same few places again and again. A drive time is reused for 10 minutes for
+# any origin in the same ~1 km cell (lat/lon rounded to 2 decimals) and the same hospital, so
+# only the hospitals not in the cache are sent to Google (fewer billed elements). Live traffic
+# changes slowly enough that 10 minutes keeps the answer honest. Errors and "no route" are
+# never cached. In memory, per Cloud Run instance. DRIVE_TIME_CACHE_SECONDS=0 turns it off.
+CACHE_SECONDS_ENV_VAR = "DRIVE_TIME_CACHE_SECONDS"
+DEFAULT_CACHE_SECONDS = 600
+CACHE_ORIGIN_DECIMALS = 2
+CACHE_MAX_ENTRIES = 20_000  # far more than a canary needs; a full cache drops expired entries
 
 
 def straight_line_km(lat1, lon1, lat2, lon2):
@@ -115,9 +128,7 @@ def get_candidate_hospitals(
     if nearby.empty:
         return []
 
-    routes = get_drive_times(
-        user_lat, user_lon, list(zip(nearby["lat"], nearby["lon"]))
-    )
+    routes = cached_drive_times(user_lat, user_lon, nearby)
 
     results = []
     for (_, row), route in zip(nearby.iterrows(), routes):
@@ -131,3 +142,69 @@ def get_candidate_hospitals(
             "travel_time_min": route["duration_min"] if route else None,
         })
     return results
+
+
+class DriveTimeCache:
+    """{(origin cell, hospital id): (expires at, route)}. clock: for tests."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()  # FastAPI runs requests on several threads
+        self._entries = {}
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, key):
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry[0] > self._clock():
+                self.hits += 1
+                return entry[1]
+            self.misses += 1
+            return None
+
+    def put(self, key, route, seconds):
+        with self._lock:
+            now = self._clock()
+            if len(self._entries) >= CACHE_MAX_ENTRIES:
+                self._entries = {k: v for k, v in self._entries.items() if v[0] > now}
+                if len(self._entries) >= CACHE_MAX_ENTRIES:
+                    return  # still full of fresh entries: skip caching rather than grow
+            self._entries[key] = (now + seconds, route)
+
+    def clear(self):
+        with self._lock:
+            self._entries.clear()
+            self.hits = self.misses = 0
+
+
+drive_time_cache = DriveTimeCache()
+
+
+def cache_seconds():
+    try:
+        seconds = int(os.environ.get(CACHE_SECONDS_ENV_VAR, DEFAULT_CACHE_SECONDS))
+    except ValueError:
+        return DEFAULT_CACHE_SECONDS
+    return max(seconds, 0)
+
+
+def cached_drive_times(user_lat, user_lon, nearby):
+    """Drive times to the `nearby` hospitals (same order), asking Google only for those not
+    cached. Raises like get_drive_times; nothing is cached from a failed request."""
+    destinations = list(zip(nearby["lat"], nearby["lon"]))
+    seconds = cache_seconds()
+    if seconds == 0:
+        return get_drive_times(user_lat, user_lon, destinations)
+
+    cell = (round(user_lat, CACHE_ORIGIN_DECIMALS), round(user_lon, CACHE_ORIGIN_DECIMALS))
+    keys = [(cell, hospital_id) for hospital_id in nearby["id"]]
+    routes = [drive_time_cache.get(key) for key in keys]
+    missing = [i for i, route in enumerate(routes) if route is None]
+    if missing:
+        fetched = get_drive_times(user_lat, user_lon, [destinations[i] for i in missing])
+        for i, route in zip(missing, fetched):
+            routes[i] = route
+            if route is not None:  # "no route" may be a passing error: ask again next time
+                drive_time_cache.put(keys[i], route, seconds)
+    return routes
