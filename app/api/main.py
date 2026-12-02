@@ -21,7 +21,7 @@ from fastapi.security import APIKeyHeader
 from starlette.concurrency import run_in_threadpool
 
 import orchestrator
-from app import cost_estimates
+from app import cost_estimates, cost_meter
 from app.agent_v2.ai_agent_recommender import DEFAULT_LOCATION, LOCATION_ENV_VAR, MAX_MESSAGE_CHARS
 from app.api import auth, facade
 from app.api.logs import configure_logging
@@ -52,6 +52,7 @@ def log_recommendation(request, status, engine, level=logging.INFO, message="rec
     error rate (status), p95 latency (latency_ms) and cost (model_usage), for each engine.
     """
     started = getattr(request.state, "started", None)
+    cost_fields = {**model_cost_fields(engine, model_usage), **routes_cost_fields(request)}
 
     fields = {
         "event": "recommendation",
@@ -62,12 +63,12 @@ def log_recommendation(request, status, engine, level=logging.INFO, message="rec
         "api_key_name": getattr(request.state, "api_key_name", None),  # who called, never the key
         "latency_ms": None if started is None else round((time.monotonic() - started) * 1000),
         "model_usage": model_usage,
-        **model_cost_fields(engine, model_usage),
+        **cost_fields,
+        **total_cost_fields(cost_fields),
     }
 
     logger.log(level, message, exc_info=exc_info, extra={"fields": fields})
-    return fields  # for request_log, which is written asynchronously in the background
-
+    return fields  # also stored in request_log by the caller
 
 
 def model_cost_fields(engine, model_usage, now=None):
@@ -86,13 +87,35 @@ def model_cost_fields(engine, model_usage, now=None):
         return {"model_cost_unknown": estimate["unknown_reason"]}
     return {"model_cost_usd": estimate["estimated_usd"]}
 
+def routes_cost_fields(request, now=None):
+    """Billed Routes elements counted during this request, and their estimated cost."""
+    meter = getattr(request.state, "cost_meter", None)
+    if meter is None:
+        return {}
+    now = now or datetime.now(timezone.utc)
+    estimate = cost_estimates.estimate_routes_cost(meter["route_elements"], now)
+    fields = {"route_elements": meter["route_elements"]}
+    if estimate["estimated_usd"] is None:
+        return {**fields, "routes_cost_unknown": estimate["unknown_reason"]}
+    return {**fields, "routes_cost_usd": estimate["estimated_usd"]}
+
+
+def total_cost_fields(cost_fields):
+    """Estimated model + Routes cost of the request. Unknown if either part is unknown."""
+    if "model_cost_unknown" in cost_fields or "routes_cost_unknown" in cost_fields:
+        return {}
+    if "routes_cost_usd" not in cost_fields:
+        return {}  # no meter (outside /v1/recommendations)
+    return {"estimated_cost_usd": cost_fields.get("model_cost_usd", 0.0)
+            + cost_fields["routes_cost_usd"]}
+
+
 app = FastAPI(
     title="NAVCare API",
     version="0.1.0",
     description="Ranks nearby Quebec ERs by expected time-to-care. "
     "Not for life-threatening emergencies. Call 911.",
 )
-
 
 def error_response(status_code, code, message, request_id, headers=None):
     """The standard error body from docs/openapi.yaml (components/schemas/Error)."""
@@ -185,6 +208,7 @@ def get_recommendations(
 ):
     request_id = request.state.request_id
     request.state.started = time.monotonic()
+    request.state.cost_meter = cost_meter.start_request()
     has_message = bool(message and message.strip())
     request.state.log_inputs = {
         "requested_at": datetime.now(timezone.utc),

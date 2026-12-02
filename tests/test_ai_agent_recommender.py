@@ -682,3 +682,26 @@ def test_make_client_uses_vertex_ai_with_project_and_location(monkeypatch):
     assert created["project"] == "navcare-test"
     assert created["location"] == "global"
     assert created["http_options"].timeout == agent.REQUEST_TIMEOUT_MS
+
+
+class ConfigRecordingClient:
+    """Records the config of every Gemini call, then fails so run_agent stops right away."""
+
+    def __init__(self):
+        self.configs = []
+        self.models = self  # run_agent calls client.models.generate_content(...)
+
+    def generate_content(self, *args, config=None, **kwargs):
+        self.configs.append(config)
+        raise RuntimeError("stop after recording the config")
+
+
+def test_gemini_calls_carry_billing_labels():
+    client = ConfigRecordingClient()
+
+    with pytest.raises(Exception):
+        agent.run_agent(45.5, -73.6, client=client)
+
+    assert client.configs, "Gemini was never called"
+    assert all(config.labels == {"app": "navcare", "engine": "v2"} for config in client.configs)
+
