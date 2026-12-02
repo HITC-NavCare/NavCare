@@ -18,15 +18,17 @@ from fastapi import Depends, FastAPI, Header, Path, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
+from starlette.concurrency import run_in_threadpool
 
 import orchestrator
-from app import cost_estimates
+from app import cost_estimates, cost_meter
 from app.agent_v2.ai_agent_recommender import DEFAULT_LOCATION, LOCATION_ENV_VAR, MAX_MESSAGE_CHARS
 from app.api import auth, facade
 from app.api.logs import configure_logging
 from app.recommender_v1 import rules_based_recommender as recommender
 from app.services import hospital_directory
 from app.services.nearest_hospital_getter import DEFAULT_RADIUS_KM
+from app.storage import request_log
 
 # Read local API keys from .env (not committed). In Cloud Run they come from Secret Manager.
 load_dotenv()
@@ -50,7 +52,9 @@ def log_recommendation(request, status, engine, level=logging.INFO, message="rec
     error rate (status), p95 latency (latency_ms) and cost (model_usage), for each engine.
     """
     started = getattr(request.state, "started", None)
-    logger.log(level, message, exc_info=exc_info, extra={"fields": {
+    cost_fields = {**model_cost_fields(engine, model_usage), **routes_cost_fields(request)}
+
+    fields = {
         "event": "recommendation",
         "request_id": request.state.request_id,
         "status": status,
@@ -59,8 +63,12 @@ def log_recommendation(request, status, engine, level=logging.INFO, message="rec
         "api_key_name": getattr(request.state, "api_key_name", None),  # who called, never the key
         "latency_ms": None if started is None else round((time.monotonic() - started) * 1000),
         "model_usage": model_usage,
-        **model_cost_fields(engine, model_usage),
-    }})
+        **cost_fields,
+        **total_cost_fields(cost_fields),
+    }
+
+    logger.log(level, message, exc_info=exc_info, extra={"fields": fields})
+    return fields  # also stored in request_log by the caller
 
 
 def model_cost_fields(engine, model_usage, now=None):
@@ -79,13 +87,35 @@ def model_cost_fields(engine, model_usage, now=None):
         return {"model_cost_unknown": estimate["unknown_reason"]}
     return {"model_cost_usd": estimate["estimated_usd"]}
 
+def routes_cost_fields(request, now=None):
+    """Billed Routes elements counted during this request, and their estimated cost."""
+    meter = getattr(request.state, "cost_meter", None)
+    if meter is None:
+        return {}
+    now = now or datetime.now(timezone.utc)
+    estimate = cost_estimates.estimate_routes_cost(meter["route_elements"], now)
+    fields = {"route_elements": meter["route_elements"]}
+    if estimate["estimated_usd"] is None:
+        return {**fields, "routes_cost_unknown": estimate["unknown_reason"]}
+    return {**fields, "routes_cost_usd": estimate["estimated_usd"]}
+
+
+def total_cost_fields(cost_fields):
+    """Estimated model + Routes cost of the request. Unknown if either part is unknown."""
+    if "model_cost_unknown" in cost_fields or "routes_cost_unknown" in cost_fields:
+        return {}
+    if "routes_cost_usd" not in cost_fields:
+        return {}  # no meter (outside /v1/recommendations)
+    return {"estimated_cost_usd": cost_fields.get("model_cost_usd", 0.0)
+            + cost_fields["routes_cost_usd"]}
+
+
 app = FastAPI(
     title="NAVCare API",
     version="0.1.0",
     description="Ranks nearby Quebec ERs by expected time-to-care. "
     "Not for life-threatening emergencies. Call 911.",
 )
-
 
 def error_response(status_code, code, message, request_id, headers=None):
     """The standard error body from docs/openapi.yaml (components/schemas/Error)."""
@@ -109,7 +139,7 @@ def require_api_key(request: Request, api_key: str | None = Security(api_key_hea
 
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
-    # One id per request: returned to the client and, later, stored in request_log.
+    # One id per request: returned to the client and stored in request_log.
     request.state.request_id = str(uuid4())
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
@@ -146,8 +176,11 @@ async def internal_error(request: Request, error: Exception):
     if engine is None:  # not a recommendation request
         logger.error("request_id=%s unexpected error", request_id, exc_info=error)
     else:  # counted in that engine's error rate
-        log_recommendation(request, 500, engine, logging.ERROR,
-                           f"request_id={request_id} unexpected error", exc_info=error)
+        fields = log_recommendation(request, 500, engine, logging.ERROR,
+                                    f"request_id={request_id} unexpected error", exc_info=error)
+        await run_in_threadpool(
+            request_log.save, fields, getattr(request.state, "log_inputs", {})
+        )
     return error_response(500, "internal_error", INTERNAL_ERROR_MESSAGE, request_id)
 
 
@@ -175,6 +208,13 @@ def get_recommendations(
 ):
     request_id = request.state.request_id
     request.state.started = time.monotonic()
+    request.state.cost_meter = cost_meter.start_request()
+    has_message = bool(message and message.strip())
+    request.state.log_inputs = {
+        "requested_at": datetime.now(timezone.utc),
+        "lat": lat, "lon": lon, "limit": limit, "radius_km": radius_km,
+        "has_message": has_message,
+    }
     engine, request.state.chosen_by = facade.choose_engine(x_engine)
     request.state.engine = engine
     try:
@@ -193,21 +233,23 @@ def get_recommendations(
             }
     except RuntimeError as error:
         # A data service (routing, weather or ER status) failed: say so, don't guess.
-        log_recommendation(request, 503, engine, logging.WARNING,
-                           f"request_id={request_id} data unavailable: {error}")
+        fields = log_recommendation(request, 503, engine, logging.WARNING,
+            f"request_id={request_id} data unavailable: {error}",
+              model_usage=getattr(error, "model_usage", None))
+        request_log.save(fields, request.state.log_inputs)
         return error_response(503, "data_unavailable", DATA_UNAVAILABLE_MESSAGE, request_id)
 
     result = dict(result)
     # Internal error text stays in the logs, like for 503s; clients see engine "v1_fallback".
     fallback_reason = result.pop("fallback_reason", None)
     if fallback_reason:
-        log_recommendation(request, 200, result["engine"], logging.WARNING,
+        fields = log_recommendation(request, 200, result["engine"], logging.WARNING,
                            f"request_id={request_id} v2 fell back to v1: {fallback_reason}",
                            model_usage=result.get("model_usage"))
     else:
-        log_recommendation(request, 200, result["engine"],
+        fields = log_recommendation(request, 200, result["engine"],
                            model_usage=result.get("model_usage"))
-
+    request_log.save(fields, request.state.log_inputs, result)
     return {
         "request_id": request_id,
         "requested_at": datetime.now(MONTREAL).isoformat(),

@@ -446,6 +446,36 @@ says which ERs treat children, and blank does not mean "no".
 - Coordinates are address geocodes, not ER entrances. The list includes small CLSC/multiservice ERs and specialised
   sites (for example psychiatric and cardiology institutes) because the MSSS file includes them.
 
+## ER occupancy history (Firestore)
+
+An hourly Cloud Run Job stores each MSSS ER publication in Firestore, so the service can
+later show how busy an ER usually is. Collections are described in `docs/data-model.md`.
+
+- `er_snapshots`: one document per MSSS publication, written every hour at :50 (MSSS publishes at :45).
+- `hospitals`: the 120 ERs from `data/hospitals.csv`, loaded once.
+
+The job reads the MSSS data through patient.quebec, because the MSSS site returns
+`403 Forbidden` to Google Cloud.
+
+**Deploy** (job, hourly Cloud Scheduler trigger, IAM; safe to re-run), from the repo root:
+
+```bash
+deployment/setup_ingest.sh                   # add --load-hospitals the first time
+```
+
+**Run locally** (needs `gcloud auth application-default login`):
+
+```bash
+python -m app.integrations.ingestion           # store the current publication
+python -m app.integrations.ingestion --local   # only download and preview the MSSS CSV
+```
+
+**Check it works:**
+
+- Cloud Run -> Jobs -> `navcare-ingest` -> Executions shows one run per hour. Each run logs
+  `N new snapshot(s) from patient.quebec; M already stored`.
+- Firestore -> `er_snapshots` gains a document per new publication; `hospitals` has 120 documents.
+
 ## Tech stack
 
 | Part | Choice | Status |

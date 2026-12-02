@@ -402,6 +402,7 @@ def run_agent(user_lat, user_lon, message=None, limit=recommender.DEFAULT_LIMIT,
             function_calling_config=types.FunctionCallingConfig(mode="ANY")
         ),
         thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL),
+        labels={"app": "navcare", "engine": "v2"},
     )
     toolbox = Toolbox(user_lat, user_lon, has_message=bool((message or "").strip()))
     contents = [

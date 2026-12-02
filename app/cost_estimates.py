@@ -1,10 +1,14 @@
-"""Estimated Gemini model-token cost of one request, from the model_usage the v2 agent records.
+"""Estimated cost of one request: Gemini model tokens (v2) and Google Routes elements (both).
 
-- Model tokens only, not the total request cost (Routes, Cloud Run, credits are left out).
+- Model tokens and Routes elements only, not the total request cost (Cloud Run, Firestore,
+  credits and free tiers are left out). Routes is priced at the list rate per element, so
+  the monthly free elements are not subtracted: this is the marginal cost of a request.
 - Cached-token counts are not recorded, so all input is priced at the full rate. This may
   overestimate input cost.
 - Priced: gemini-3.8-flash, Vertex AI Standard PayGo, global endpoint, verified on
   VERTEX_PRICING_URL. Other models, locations and dates give unknown.
+- Priced: Routes Compute Route Matrix (Pro, TRAFFIC_AWARE) per element, verified on
+  ROUTES_PRICING_URL. Dates before ROUTES_PRICE_FIRST_SEEN give unknown.
 - Missing, invalid or incomplete usage, or no price for the model, location and date, gives
   None, never 0. A recorded zero (no model call) gives 0.
 - Incomplete: any model call that failed (it may still have been billed) or answered without
@@ -25,6 +29,22 @@ CURRENCY = "USD"
 # The pricing page does not say which time zone its Jan 1 change uses; the billing day is assumed.
 BILLING_TIMEZONE = ZoneInfo("America/Los_Angeles")
 
+ROUTES_PRICING_URL = "https://developers.google.com/maps/billing-and-pricing/pricing"
+ELEMENTS_PER_ROUTES_PRICE_UNIT = 1_000
+# Rows: sku, from, until (dates, None = open), usd_per_thousand_elements, source, checked_on.
+# Compute Route Matrix with routingPreference TRAFFIC_AWARE is billed at the Pro rate. As for
+# Gemini, a price starts on the day it was first seen on the page; earlier dates are unknown.
+ROUTES_PRICE_FIRST_SEEN = date(2026, 11, 30)  # set to the day you verify the price
+ROUTES_PRICE_CHECKED_ON = date(2026, 11, 30)
+ROUTES_PRICES = (
+    {"sku": "compute_route_matrix_pro",
+     "from": ROUTES_PRICE_FIRST_SEEN, "until": None,
+     "usd_per_thousand_elements": 10.0,
+     "source": ROUTES_PRICING_URL, "checked_on": ROUTES_PRICE_CHECKED_ON},
+)
+ROUTES_SKU = "compute_route_matrix_pro"
+
+
 # Rows: model, location, from, until (dates, None = open), input_per_million,
 # output_per_million (output includes thinking tokens), source, checked_on.
 # Standard PayGo, global. The page gives no start date for the introductory price, so it starts
@@ -41,6 +61,7 @@ GEMINI_PRICES = (
      "input_per_million": 1.50, "output_per_million": 7.50,
      "source": VERTEX_PRICING_URL, "checked_on": PRICES_CHECKED_ON},
 )
+
 # Whole numbers in model_usage. calls_without_usage and failed_calls are calls whose usage
 # was not reported.
 COUNT_FIELDS = ("model_calls", "calls_without_usage", "failed_calls", "prompt_tokens",
@@ -152,3 +173,34 @@ def _as_date(on):
 
 def _unknown(reason):
     return {"estimated_usd": None, "unknown_reason": reason, "price": None}
+
+
+def routes_price(sku, on, prices=ROUTES_PRICES):
+    """The price row for a Routes SKU on a date, or None if there is none."""
+    on = _as_date(on)
+    for price in prices:
+        if price["sku"] != sku:
+            continue
+        if (price["from"] is None or price["from"] <= on) and (
+            price["until"] is None or on <= price["until"]
+        ):
+            return price
+    return None
+
+
+def estimate_routes_cost(elements, on, sku=ROUTES_SKU, prices=ROUTES_PRICES):
+    """Estimate one request's Routes cost from the billed elements it used.
+
+    Returns {"estimated_usd": float or None, "unknown_reason": str or None, "price": row or None}.
+    Zero elements (no Routes call, or every drive time from the cache) gives 0.
+    """
+    on = _as_date(on)
+    if isinstance(elements, bool) or not isinstance(elements, int) or elements < 0:
+        return _unknown(f"route elements is not a whole number: {elements!r}")
+    if elements == 0:
+        return {"estimated_usd": 0.0, "unknown_reason": None, "price": None}
+    price = routes_price(sku, on, prices)
+    if price is None:
+        return _unknown(f"no known price for {sku!r} on {on.isoformat()}")
+    usd = elements * price["usd_per_thousand_elements"] / ELEMENTS_PER_ROUTES_PRICE_UNIT
+    return {"estimated_usd": usd, "unknown_reason": None, "price": price}
