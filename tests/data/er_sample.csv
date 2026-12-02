@@ -1,0 +1,8 @@
+RSS,Region,Nom_etablissement,Nom_installation,No_permis_installation    ,Nombre_de_civieres_fonctionnelles,Nombre_de_civieres_occupees,Nombre_de_patients_sur_civiere_plus_de_24_heures,Nombre_de_patients_sur_civiere_plus_de_48_heures,Nombre_total_de_patients_presents_a_lurgence,Nombre_total_de_patients_en_attente_de_PEC,DMS_sur_civiere,DMS_ambulatoire,DMS_sur_civiere_horaire,DMS_ambulatoire_horaire,Heure_de_l'extraction_(image),Mise_a_jour
+01,Bas-Saint-Laurent,Total régional,Total régional,,52,39,3,0,111,51,10.7981052631578,3.71597938144329,10:47,3:42,21:00:00,2026-11-25T21:45
+01,Bas-Saint-Laurent,SANTÉ QUÉBEC BAS-SAINT-LAURENT,CENTRE HOSPITALIER RÉGIONAL DU GRAND-PORTAGE,51218352,9,9,0,0,17,9,9.83,3.39,9:49,3:23,21:00:00,2026-11-25T21:45
+01,Bas-Saint-Laurent,SANTÉ QUÉBEC BAS-SAINT-LAURENT,HÔPITAL DE MATANE,51218980,7,4,0,0,10,5,13.98,4.57,13:58,4:34,21:00:00,2026-11-25T21:45
+01,Bas-Saint-Laurent,SANTÉ QUÉBEC BAS-SAINT-LAURENT,CLSC DE POHÉNÉGAMOOK,51219418,3,1,0,0,4,2,pas d'information disponible,2.77,pas d'information disponible,2:46,21:00:00,2026-11-25T21:45
+06,Montréal,"CIUSSS DU CENTRE-SUD-DE-L'ÎLE-DE-MONTRÉAL, SITE NOTRE-DAME",HÔPITAL NOTRE-DAME, 51236313 , 40 ,52,15,6,90,,"5,62",pas d’information disponible,5:37,,21:00:00,2026-11-25T21:45
+,Ensemble du Québec,Ensemble du Québec,Ensemble du Québec,,2000,1900,150,40,4500,2100,12.5,4.1,12:30,4:06,21:00:00,2026-11-25T21:45
+01,Bas-Saint-Laurent,SANTÉ QUÉBEC BAS-SAINT-LAURENT,CENTRE HOSPITALIER RÉGIONAL DU GRAND-PORTAGE,51218352,9,8,0,0,15,7,9.7,3.3,9:42,3:18,22:00:00,2026-11-25T22:45
