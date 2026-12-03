@@ -548,25 +548,26 @@ def api_error(code):
 
 
 @pytest.mark.parametrize("code", [503, 504])
-def test_temporary_gemini_error_is_retried_once(services, code):
-    client = FakeClient(api_error(code), turn(FIND), turn(submit(("A", "Closest."))))
+def test_temporary_gemini_error_is_retried_twice(services, code):
+    client = FakeClient(api_error(code), api_error(code), turn(FIND),
+                        turn(submit(("A", "Closest."))))
 
     result = agent.run_agent(45.5, -73.6, client=client)
 
-    assert len(client.requests) == 3
+    assert len(client.requests) == 4
     assert len(result["recommendations"]) == 1
-    assert result["model_usage"]["model_calls"] == 3  # the failed attempt counts too
-    assert result["model_usage"]["failed_calls"] == 1
+    assert result["model_usage"]["model_calls"] == 4  # the failed attempts count too
+    assert result["model_usage"]["failed_calls"] == 2
 
 
 @pytest.mark.parametrize(
     ("replies", "requests_made"),
     [
-        ([api_error(503), api_error(503)], 2),  # only one retry
-        ([api_error(504), api_error(504)], 2),  # a stuck call is retried once, not more
+        ([api_error(503)] * 3, 3),  # two retries, no more
+        ([api_error(504)] * 3, 3),  # a stuck call is retried twice, not more
         ([api_error(403)], 1),
     ],
-    ids=["retry_fails_too", "deadline_twice", "permission"],
+    ids=["retry_fails_too", "deadline_three_times", "permission"],
 )
 def test_gemini_errors_that_end_the_run(services, replies, requests_made):
     client = FakeClient(*replies, turn(FIND))
